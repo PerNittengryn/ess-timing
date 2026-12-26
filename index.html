@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESS Timing</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #e6edf2; background: #10161d; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 24px; border-bottom: 1px solid #2a3845; background: #141d26; }
+  h1 { font-size: 21px; font-weight: 650; letter-spacing: -.025em; margin: 0 0 4px; }
+  .sub { font-size: 12px; color: #91a5b7; }
+  .stats { display: flex; align-items: center; gap: 22px; white-space: nowrap; }
+  .metric { text-align: right; }
+  .metric strong { display: block; font-size: 18px; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .metric span { font-size: 11px; color: #91a5b7; }
+  .map-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 45% 45%, #182631 0%, #101820 72%); }
+  #map { display: block; height: 100%; width: 100%; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #map.dragging { cursor: grabbing; }
+  .edge { stroke: #536978; stroke-width: 1.4; opacity: .8; stroke-linecap: round; }
+  .edge.dim { opacity: .14; }
+  .node { cursor: pointer; transition: opacity .16s ease; }
+  .node.dim { opacity: .19; }
+  .node:hover .node-ring, .node:focus-visible .node-ring { stroke: #f0f7ff; stroke-width: 2.5; }
+  .node:focus { outline: none; }
+  #map.dragging .node { cursor: grabbing; }
+  .bank { font-size: 12px; fill: #e6c982; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bank.zero { fill: #8296a6; font-weight: 400; }
+  .region-hidden { display: none !important; }
+  .filter-panel { background: #141d26; border-bottom: 1px solid #2a3845; }
+  .filter-panel summary { display: flex; align-items: center; gap: 9px; cursor: pointer; list-style: none; padding: 8px 24px; color: #adc0ce; font-size: 13px; font-weight: 600; user-select: none; }
+  .filter-panel summary::-webkit-details-marker { display: none; }
+  .filter-panel summary::before { content: "▸"; color: #a4d5e0; font-size: 15px; line-height: 1; }
+  .filter-panel[open] summary::before { content: "▾"; }
+  .filter-panel summary:hover { background: #1b2b36; }
+  .filter-panel summary:focus-visible { outline: 2px solid #a4d5e0; outline-offset: -2px; }
+
+  select { font: inherit; font-size: 13px; color: #e6edf2; padding: 6px 10px; height: 34px; min-width: 130px; background: #101820; border: 1px solid #384b5b; border-radius: 6px; cursor: pointer; }
+  select:focus-visible { outline: 2px solid #80bdd2; outline-offset: 1px; }
+  .load-panel { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(460px, calc(100% - 32px)); padding: 23px; border: 1px solid #374d5a; border-radius: 10px; background: #18242e; box-shadow: 0 15px 45px #0005; }
+  .load-panel h2 { font-size: 18px; margin: 0 0 9px; }
+  .load-panel p { margin: 0 0 13px; color: #adc0ce; font-size: 13px; line-height: 1.5; }
+  .load-panel code { color: #e6edf2; }
+  .load-panel input { height: auto; max-width: 100%; }
+  .filterbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; padding: 4px 24px 12px; background: #141d26; }
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .field label, .field-title { color: #adc0ce; font-size: 11px; font-weight: 600; }
+  input { font: inherit; font-size: 13px; color: #e6edf2; min-width: 0; padding: 8px 10px; height: 34px; background: #101820; border: 1px solid #384b5b; border-radius: 6px; outline: none; }
+  input:focus { border-color: #80bdd2; box-shadow: 0 0 0 2px #80bdd226; }
+  input[aria-invalid="true"] { border-color: #e89393; }
+  input::placeholder { color: #708698; opacity: 1; }
+  .filter-pair { display: flex; gap: 6px; align-items: end; }
+  .filter-pair input { width: 108px; }
+  .bank-pair input { width: 84px; }
+  #filter-name { width: 162px; }
+  .offset-form { display: flex; gap: 6px; align-items: flex-end; }
+  .backup-actions { display: flex; gap: 6px; align-items: flex-end; }
+  #backup-status { flex-basis: 100%; margin: 0; color: #a4d5e0; font-size: 12px; }
+  #backup-status.error { color: #f08181; }
+  #timer-offset { width: 112px; }
+  #offset-error, #storage-warning { color: #f5bb78; font-size: 12px; margin: 0; }
+  #offset-error { flex-basis: 100%; }
+  #storage-warning { margin-top: 4px; }
+  .edit-form .checkbox-row { display: flex; align-items: center; gap: 8px; color: #adc0ce; }
+  .edit-form .checkbox-row input { width: 16px; height: 16px; margin: 0; accent-color: #a4d5e0; }
+  .edit-form input:disabled { opacity: .5; }
+  .field-title span { font-weight: 400; color: #879cae; }
+  .range-divider { color: #8296a6; align-self: center; }
+  .button { font: inherit; font-size: 13px; font-weight: 600; background: #243746; color: #e6edf2; border: 1px solid #425867; cursor: pointer; border-radius: 6px; padding: 8px 13px; min-height: 34px; }
+  .button:hover { background: #344c5c; }
+  .button:focus-visible { outline: 2px solid #a4d5e0; outline-offset: 3px; }
+  .button.primary { background: #a4d5e0; border-color: #a4d5e0; color: #10232c; }
+  .button.primary:hover { background: #c1e8ef; }
+  #filter-summary { margin-left: auto; align-self: center; font-size: 12px; font-weight: 400; color: #9eb2c2; }
+  #filter-error { color: #f5bb78; font-size: 12px; flex-basis: 100%; margin: 0; }
+  dialog { color: #e6edf2; background: #18242e; border: 1px solid #3b505f; border-radius: 12px; padding: 24px; width: min(390px, calc(100vw - 28px)); box-shadow: 0 20px 70px #0009; }
+  dialog::backdrop { background: #080e15b3; }
+  .editor-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+  .editor-header h2 { font-size: 21px; margin: 0 0 3px; font-weight: 650; }
+  .edit-form { display: grid; gap: 16px; }
+  .edit-form .field label { font-size: 13px; }
+  .edit-form input { width: 100%; height: 40px; }
+  .edit-form .input-unit { position: relative; }
+  .input-unit span { position: absolute; right: 12px; top: 10px; color: #91a5b7; font-size: 13px; pointer-events: none; }
+  .input-unit input { padding-right: 35px; }
+  .hint { margin: 0; color: #91a5b7; font-size: 12px; line-height: 1.5; }
+  .editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+  .node-ring { fill: #172a35; stroke: #5da4bb; stroke-width: 1.4; }
+  .node-core { fill: #a4d5e0; }
+  .system-name { font-size: 14px; fill: #e9f1f5; font-weight: 600; }
+  .timer { font-size: 12px; fill: #9ed5bd; font-variant-numeric: tabular-nums; }
+  .node.timer-green .timer, .node.timer-green .node-core { fill: #83d6a5; }
+  .node.timer-green .node-ring { stroke: #83d6a5; }
+  .node.timer-yellow .timer, .node.timer-yellow .node-core { fill: #f2d579; }
+  .node.timer-yellow .node-ring { stroke: #f2d579; }
+  .node.timer-red .timer, .node.timer-red .node-core { fill: #f08181; }
+  .node.timer-red .node-ring { stroke: #f08181; }
+  .note-marker { color: #a7b9ca; pointer-events: none; }
+  .note-marker.note-hidden { display: none; }
+  .edit-form textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; font-size: 13px; color: #e6edf2; padding: 8px 10px; background: #101820; border: 1px solid #384b5b; border-radius: 6px; outline: none; }
+  .edit-form textarea:focus { border-color: #80bdd2; box-shadow: 0 0 0 2px #80bdd226; }
+  .edit-form textarea::placeholder { color: #708698; }
+  dialog { max-height: calc(100dvh - 28px); overflow-y: auto; }
+  text { text-anchor: middle; paint-order: stroke; stroke: #13202a; stroke-width: 4px; stroke-linejoin: round; }
+  .tools { position: absolute; right: 18px; top: 18px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+  .tools button { color: #e7eff5; background: #1c2a35; border: 1px solid #354858; border-radius: 7px; min-width: 45px; height: 40px; font: inherit; font-size: 20px; cursor: pointer; }
+  .tools button:hover { background: #294151; border-color: #5a8298; }
+  .tools button:focus-visible { outline: 2px solid #a4d5e0; outline-offset: 3px; }
+  .tools button.fit { font-size: 12px; font-weight: 600; }
+  #zoom-label { font-size: 11px; color: #9eb2c2; text-align: center; padding: 4px 0; font-variant-numeric: tabular-nums; }
+  footer { padding: 12px 24px; background: #141d26; border-top: 1px solid #2a3845; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #9eb2c2; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; }
+  .legend span { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  @media (max-width: 600px) {
+    header { padding: 12px 14px; gap: 10px; }
+    h1 { font-size: 18px; }
+    .stats { gap: 12px; }
+    .metric strong { font-size: 15px; }
+    .metric span { font-size: 10px; }
+    .filterbar { padding: 9px 14px; gap: 9px 12px; }
+    #filter-name { width: 142px; }
+    .filter-pair input { width: 88px; }
+    .bank-pair input { width: 75px; }
+    .filter-panel summary { padding: 8px 14px; }
+    footer { padding: 10px 14px; gap: 8px; }
+    .legend { gap: 12px; }
+    .tools { top: 10px; right: 10px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="region-title">ESS Timing</h1>
+    <div class="sub" id="data-status">Loading map data…</div>
+    <p id="storage-warning" hidden>Browser storage unavailable. Edits may not survive a refresh.</p>
+  </div>
+  <div class="stats">
+    <div class="metric"><strong id="active-count">—</strong><span>Timers known</span></div>
+    <div class="metric"><strong id="bank-count">—</strong><span>Banks known</span></div>
+  </div>
+</header>
+<details class="filter-panel" open>
+  <summary>Options <span id="filter-summary" aria-live="polite"></span></summary>
+  <section class="filterbar" aria-label="Map options">
+  <div class="field">
+    <label for="region-select">Region</label>
+    <select id="region-select" disabled></select>
+  </div>
+  <div class="field">
+    <label for="filter-name">System name</label>
+    <input id="filter-name" type="search" placeholder="Search name" autocomplete="off">
+  </div>
+  <div class="field">
+    <div class="field-title">Time left <span>(HH:MM:SS)</span></div>
+    <div class="filter-pair">
+      <input id="time-min" type="text" placeholder="Min" aria-label="Minimum time left" autocomplete="off">
+      <span class="range-divider">–</span>
+      <input id="time-max" type="text" placeholder="Max" aria-label="Maximum time left" autocomplete="off">
+    </div>
+  </div>
+  <div class="field">
+    <div class="field-title">Bank <span>(M)</span></div>
+    <div class="filter-pair bank-pair">
+      <input id="bank-min" type="number" min="0" max="9999" step="1" placeholder="Min" aria-label="Minimum bank">
+      <span class="range-divider">–</span>
+      <input id="bank-max" type="number" min="0" max="9999" step="1" placeholder="Max" aria-label="Maximum bank">
+    </div>
+  </div>
+  <button id="clear-filters" class="button" type="button">Clear filters</button>
+  <form id="offset-form" class="offset-form">
+    <div class="field">
+      <label for="timer-offset">Global timer offset</label>
+      <input id="timer-offset" type="text" value="00:00:00" placeholder="HH:MM:SS" autocomplete="off">
+    </div>
+    <button class="button" type="submit">Apply</button>
+  </form>
+  <div class="backup-actions" aria-label="Browser state backup">
+    <button id="export-state" class="button" type="button" title="Download bank, timer and note backup" disabled>Export</button>
+    <button id="import-state" class="button" type="button" title="Restore a saved backup" disabled>Import</button>
+    <input id="import-state-file" type="file" accept=".json,application/json" hidden>
+  </div>
+  <p id="filter-error" hidden></p>
+  <p id="offset-error" role="alert" hidden></p>
+  <p id="backup-status" role="status" hidden></p>
+</section>
+</details>
+<main class="map-wrap">
+  <svg id="map" xmlns="http://www.w3.org/2000/svg" aria-label="Interactive regional system map" tabindex="0">
+    <g id="edges"></g>
+    <g id="nodes"></g>
+  </svg>
+  <div class="load-panel" id="load-panel" role="status">
+    <h2 id="load-title">Loading map…</h2>
+    <p id="load-message">Reading map-data.json.</p>
+    <div id="load-fallback" hidden>
+      <p>Serve the files via <code>python3 -m http.server 8000 --bind 127.0.0.1</code> or choose the JSON file directly.</p>
+      <label class="field"><span class="field-title">Select map-data.json</span><input id="load-file" type="file" accept=".json,application/json"></label>
+    </div>
+  </div>
+  <div class="tools" aria-label="Map controls">
+    <button id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+    <button id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+    <button id="fit" class="fit" title="Fit all systems" aria-label="Fit all systems">Fit</button>
+    <span id="zoom-label"></span>
+  </div>
+</main>
+<footer>
+  <div class="legend">
+    <span><i class="dot" style="background:#f08181"></i> &lt;6 min</span>
+    <span><i class="dot" style="background:#f2d579"></i> 6-15 min</span>
+    <span><i class="dot" style="background:#83d6a5"></i> &gt;15 min</span>
+    <span><i style="width:7px;height:9px;border:1px solid #a7b9ca;border-radius:1px"></i> Note</span>
+  </div>
+  <span>Click a system to edit · Drag to pan · Scroll or pinch to zoom</span>
+</footer>
+<dialog id="system-editor" aria-labelledby="editor-title">
+  <div class="editor-header">
+    <div><h2 id="editor-title"></h2><p class="hint">Edit system</p></div>
+  </div>
+  <form id="edit-form" class="edit-form">
+    <div class="field">
+      <label for="edit-bank">Bank</label>
+      <div class="input-unit"><input id="edit-bank" type="number" min="0" max="9999" step="1" placeholder="Unset" autofocus><span>M</span></div>
+      <p class="hint">Leave blank to remove the bank. 0 is a valid bank value.</p>
+    </div>
+    <div class="field">
+      <label for="edit-timer">New timer (before offset)</label>
+      <input id="edit-timer" type="text" autocomplete="off" placeholder="HH:MM:SS">
+      <p class="hint">Current: <strong id="editor-current"></strong>. Leave blank to keep the timer unchanged. Enter HH:MM:SS or whole seconds. Repeats every 2h 45m.</p>
+      <label class="checkbox-row"><input id="clear-timer" type="checkbox"> Remove timer</label>
+    </div>
+    <div class="field">
+      <label for="edit-note">Note</label>
+      <textarea id="edit-note" rows="3" placeholder="Add a note about this system"></textarea>
+    </div>
+    <p id="edit-error" class="hint" style="color:#e89393" role="alert" hidden></p>
+    <div class="editor-actions">
+      <button id="cancel-edit" class="button" type="button">Cancel</button>
+      <button class="button primary" type="submit">Save changes</button>
+    </div>
+  </form>
+</dialog>
+<script>
+"use strict";
+
+// ─── EXTERNAL DATA ─────────────────────────────────────────────────
+// JSON is read from the same directory as this HTML file.
+// x/y are normalized display coordinates; regionId references regions[].id.
+function validateData(data) {
+  if (!data || !Array.isArray(data.regions) || !Array.isArray(data.systems) ||
+      !Array.isArray(data.connections) || !data.regions.length || !data.systems.length) {
+    throw new Error("Expected nonempty regions and systems arrays, plus a connections array.");
+  }
+  const regions = new Set();
+  for (const r of data.regions) {
+    if (!r || !Number.isSafeInteger(r.id) || typeof r.name !== "string" ||
+        !r.name.trim() || regions.has(r.id)) throw new Error("Invalid or duplicate region.");
+    regions.add(r.id);
+  }
+  const ids = new Set();
+  for (const s of data.systems) {
+    if (!s || !Number.isSafeInteger(s.id) || ids.has(s.id) || !regions.has(s.regionId) ||
+        typeof s.name !== "string" || !s.name.trim() || !Number.isFinite(s.x) ||
+        !Number.isFinite(s.y)) throw new Error("Invalid system: " + (s?.name || "unknown"));
+    ids.add(s.id);
+  }
+  const links = new Set();
+  for (const pair of data.connections) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !ids.has(pair[0]) ||
+        !ids.has(pair[1]) || pair[0] === pair[1]) throw new Error("Invalid connection.");
+    const k = [Math.min(...pair), Math.max(...pair)].join(":");
+    if (links.has(k)) throw new Error("Duplicate connection: " + k);
+    links.add(k);
+  }
+  return data;
+}
+
+function initialize(data) {
+const { systems, connections } = data;
+const regions = [...data.regions].sort((a,b) => a.name.localeCompare(b.name));
+const regionSelect = document.getElementById("region-select");
+for (const r of regions) {
+  const option = document.createElement("option");
+  option.value = String(r.id);
+  option.textContent = r.name;
+  regionSelect.appendChild(option);
+}
+const allOption = document.createElement("option");
+allOption.value = "all";
+allOption.textContent = "All regions";
+regionSelect.appendChild(allOption);
+regionSelect.value = String(regions[0].id);
+regionSelect.disabled = false;
+let activeRegion = regionSelect.value;
+function isInRegion(system) {
+  return activeRegion === "all" || String(system.regionId) === activeRegion;
+}
+function visibleSystems() { return systems.filter(isInRegion); }
+
+
+// ─── BROWSER STATE ──────────────────────────────────────────────────
+// The earlier JSON files contain random placeholders. Deliberately do not
+// import them: application state now comes exclusively from explicit edits.
+// Separate demo and SDE state to prevent their system IDs from colliding.
+const CYCLE_SECONDS = 2 * 3600 + 45 * 60;
+const STORAGE_KEY = "eve-region-map:state:v2:" + (data.sample ? "demo" : "sde");
+const MAX_DURATION = 315360000;
+const storageWarning = document.getElementById("storage-warning");
+function validDuration(value) {
+  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_DURATION;
+}
+function validBank(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 9999;
+}
+function readState() {
+  const clean = { offsetSeconds: 0, systems: Object.create(null) };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return clean;
+    const saved = JSON.parse(raw);
+    if (validDuration(saved.offsetSeconds)) clean.offsetSeconds = saved.offsetSeconds % CYCLE_SECONDS;
+    for (const [id, entry] of Object.entries(saved.systems || {})) {
+      if (!/^\d+$/.test(id) || !entry || typeof entry !== "object") continue;
+      const timer = entry.timer;
+      clean.systems[id] = {
+        bank: validBank(entry.bank) ? entry.bank : null,
+        bankExpiresAt: Number.isSafeInteger(entry.bankExpiresAt) && entry.bankExpiresAt >= 0
+          ? entry.bankExpiresAt : null,
+        note: typeof entry.note === "string" ? entry.note : "",
+        timer: timer && validDuration(timer.durationSeconds) &&
+          Number.isSafeInteger(timer.editedAt) && timer.editedAt >= 0
+          ? { durationSeconds: timer.durationSeconds, editedAt: timer.editedAt } : null
+      };
+    }
+  } catch (error) {
+    storageWarning.hidden = false;
+  }
+  return clean;
+}
+const state = readState();
+function persistState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    storageWarning.hidden = true;
+  } catch (error) {
+    storageWarning.hidden = false; // In-memory state still works this session.
+  }
+}
+function emptySystemState() { return { bank: null, bankExpiresAt: null, timer: null, note: "" }; }
+function saveSystem(view) {
+  const key = String(view.system.id);
+  if (view.state.bank === null && view.state.timer === null && !view.state.note.trim()) delete state.systems[key];
+  else state.systems[key] = view.state;
+  persistState();
+}
+
+// Keep the display in the range [0, CYCLE_SECONDS]. A positive exact
+// multiple represents a full cycle rather than an unset timer.
+function wrapDuration(seconds) {
+  return seconds === 0 ? 0 : (seconds % CYCLE_SECONDS || CYCLE_SECONDS);
+}
+function firstDeadline(timer, offset = 0) {
+  return timer.editedAt + wrapDuration(timer.durationSeconds + offset) * 1000;
+}
+function remainingSeconds(timer, offset = 0, now = Date.now()) {
+  if (timer === null) return null;
+  const elapsed = Math.max(0, Math.floor((now - timer.editedAt) / 1000));
+  const deadlineSeconds = wrapDuration(timer.durationSeconds + offset);
+  const afterFirstDeadline = elapsed - deadlineSeconds;
+  if (afterFirstDeadline <= 0) return -afterFirstDeadline || 0;
+  const phase = afterFirstDeadline % CYCLE_SECONDS;
+  return phase === 0 ? 0 : CYCLE_SECONDS - phase;
+}
+function baseSecondsLeft(timer, now = Date.now()) { return remainingSeconds(timer, 0, now); }
+
+// The bank expires at the next zero crossing of the displayed (offset-
+// adjusted) timer. Store that absolute deadline so it is cleared even if
+// a tab is hidden or the browser is closed for several cycles.
+function nextDeadline(timer, offset, now) {
+  const first = firstDeadline(timer, offset);
+  const cycleMs = CYCLE_SECONDS * 1000;
+  return now < first ? first : first + (Math.floor((now - first) / cycleMs) + 1) * cycleMs;
+}
+function scheduleBank(entry, now) {
+  entry.bankExpiresAt = entry.bank !== null && entry.timer !== null
+    ? nextDeadline(entry.timer, state.offsetSeconds, now) : null;
+}
+function clearExpiredBanks(now = Date.now()) {
+  let changed = false;
+  for (const entry of Object.values(state.systems)) {
+    if (entry.bank !== null && entry.timer !== null && entry.bankExpiresAt !== null && now >= entry.bankExpiresAt) {
+      entry.bank = null;
+      entry.bankExpiresAt = null;
+      changed = true;
+    }
+  }
+  if (changed) persistState();
+  return changed;
+}
+// Older browser state had no bank expiration timestamp. Preserve those
+// banks on upgrade and migrate them to the next future zero crossing.
+let migrated = false;
+for (const entry of Object.values(state.systems)) {
+  if (entry.bank !== null && entry.timer !== null && entry.bankExpiresAt === null) {
+    scheduleBank(entry, Date.now());
+    migrated = true;
+  }
+}
+if (migrated) persistState();
+clearExpiredBanks();
+
+// ─── RENDERING ─────────────────────────────────────────────────────
+const svg = document.getElementById("map");
+const edgesLayer = document.getElementById("edges");
+const nodesLayer = document.getElementById("nodes");
+const byId = new Map(systems.map(s => [s.id, s]));
+const SVG_NS = "http://www.w3.org/2000/svg";
+const timerViews = [];
+const viewsById = new Map();
+const edgeViews = [];
+const editor = document.getElementById("system-editor");
+let selected = null;
+
+function element(tag, attributes = {}, parent) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [key, val] of Object.entries(attributes)) el.setAttribute(key, val);
+  if (parent) parent.appendChild(el);
+  return el;
+}
+
+// Draw edges first so all system markers and labels appear above them.
+for (const [from, to] of connections) {
+  const a = byId.get(from), b = byId.get(to);
+  if (!a || !b || from === to) continue;
+  const line = element("line", { class: "edge", x1: a.x, y1: a.y, x2: b.x, y2: b.y }, edgesLayer);
+  edgeViews.push({ from, to, line });
+}
+for (const system of systems) {
+  const g = element("g", { class: "node", transform: `translate(${system.x} ${system.y})`,
+    "data-system-id": system.id, role: "button", tabindex: 0, "aria-label": `Edit ${system.name}` }, nodesLayer);
+  // A transparent hit area also makes the labels and bank clickable.
+  element("rect", { x: -47, y: -15, width: 94, height: 84, fill: "transparent" }, g);
+  element("circle", { class: "node-ring", r: 10 }, g);
+  element("circle", { class: "node-core", r: 4 }, g);
+  element("text", { class: "system-name", y: 29 }, g).textContent = system.name;
+  const timer = element("text", { class: "timer", y: 46 }, g);
+  const bank = element("text", { class: "bank", y: 62 }, g);
+  const noteMarker = element("g", { class: "note-marker note-hidden", "aria-hidden": "true", transform: "translate(14 -14)" }, g);
+  element("rect", { width: 8, height: 10, rx: 1.4, fill: "#172a35", stroke: "currentColor", "stroke-width": 1 }, noteMarker);
+  element("path", { d: "M2 3 H6 M2 6 H6", fill: "none", stroke: "currentColor", "stroke-width": .8 }, noteMarker);
+  const view = { system, g, timer, bank, noteMarker,
+    state: state.systems[String(system.id)] || emptySystemState() };
+  timerViews.push(view);
+  viewsById.set(String(system.id), view);
+  g.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault(); e.stopPropagation(); openEditor(view);
+    }
+  });
+}
+
+function formatTime(seconds) {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor(seconds / 60) % 60;
+  const s = seconds % 60;
+  return [h, m, s].map(n => String(n).padStart(2, "0")).join(":");
+}
+
+// ─── LIVE FILTERS ──────────────────────────────────────────────────
+// Blank = no bound; a bare integer is seconds, HH:MM:SS is a duration.
+const filterFields = ["filter-name", "time-min", "time-max", "bank-min", "bank-max"]
+  .map(id => document.getElementById(id));
+const [nameField, minTimeField, maxTimeField, minBankField, maxBankField] = filterFields;
+
+function parseDuration(raw) {
+  const value = raw.trim();
+  if (value === "") return null;
+  let seconds;
+  if (/^\d+$/.test(value)) seconds = Number(value);
+  else {
+    const m = /^(\d+):([0-5]?\d):([0-5]?\d)$/.exec(value);
+    if (!m) return NaN;
+    seconds = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+  return validDuration(seconds) ? seconds : NaN;
+}
+function parseBank(value) {
+  if (value.trim() === "") return null;
+  const n = Number(value);
+  return /^\d+$/.test(value.trim()) && Number.isInteger(n) && n >= 0 && n <= 9999 ? n : NaN;
+}
+function readFilters() {
+  let invalid = false;
+  function bound(field, parser) {
+    const n = field.validity.badInput ? NaN : parser(field.value);
+    const bad = Number.isNaN(n);
+    field.setAttribute("aria-invalid", String(bad));
+    invalid ||= bad;
+    return bad ? null : n;
+  }
+  const filters = {
+    name: nameField.value.trim().toLowerCase(),
+    minTime: bound(minTimeField, parseDuration),
+    maxTime: bound(maxTimeField, parseDuration),
+    minBank: bound(minBankField, parseBank),
+    maxBank: bound(maxBankField, parseBank)
+  };
+  const error = document.getElementById("filter-error");
+  let message = invalid ? "Invalid filter value ignored. Use HH:MM:SS or whole seconds for time, and 0–9999 for bank." : "";
+  if ((filters.minTime !== null && filters.maxTime !== null && filters.minTime > filters.maxTime) ||
+      (filters.minBank !== null && filters.maxBank !== null && filters.minBank > filters.maxBank)) {
+    message = "Minimum cannot exceed maximum.";
+  }
+  error.hidden = !message;
+  error.textContent = message;
+  return filters;
+}
+function matchesFilter(view, seconds, f) {
+  const bank = view.state.bank;
+  // Unlike numeric zero, unset values must not satisfy a numeric bound.
+  return view.system.name.toLowerCase().includes(f.name) &&
+    (f.minTime === null || (seconds !== null && seconds >= f.minTime)) &&
+    (f.maxTime === null || (seconds !== null && seconds <= f.maxTime)) &&
+    (f.minBank === null || (bank !== null && bank >= f.minBank)) &&
+    (f.maxBank === null || (bank !== null && bank <= f.maxBank));
+}
+function secondsLeft(view, now = Date.now()) {
+  return remainingSeconds(view.state.timer, state.offsetSeconds, now);
+}
+function currentTimeLabel(view, now = Date.now()) {
+  const base = baseSecondsLeft(view.state.timer, now);
+  if (base === null) return "Not set";
+  return formatTime(base) + (state.offsetSeconds ? " (displayed: " + formatTime(secondsLeft(view, now)) + ")" : "");
+}
+
+const offsetInput = document.getElementById("timer-offset");
+const offsetError = document.getElementById("offset-error");
+offsetInput.value = formatTime(state.offsetSeconds);
+document.getElementById("offset-form").addEventListener("submit", e => {
+  e.preventDefault();
+  const amount = parseDuration(offsetInput.value);
+  if (Number.isNaN(amount)) {
+    offsetInput.setAttribute("aria-invalid", "true");
+    offsetError.textContent = "Enter a nonnegative offset in HH:MM:SS or whole seconds.";
+    offsetError.hidden = false;
+    return;
+  }
+  const now = Date.now();
+  clearExpiredBanks(now);
+  const newOffset = amount === null ? 0 : amount % CYCLE_SECONDS;
+  if (newOffset !== state.offsetSeconds) {
+    state.offsetSeconds = newOffset;
+    // Moving the global phase changes the next displayed zero. Do not
+    // retroactively clear a bank merely because the offset was edited.
+    for (const entry of Object.values(state.systems)) scheduleBank(entry, now);
+  }
+  offsetInput.value = formatTime(state.offsetSeconds);
+  offsetInput.setAttribute("aria-invalid", "false");
+  offsetError.hidden = true;
+  persistState();
+  updateTimers();
+});
+
+// Recalculate from the saved edit timestamp, not from prior display values.
+// Offset changes the displayed phase but not the original timer timestamp.
+function updateTimers() {
+  const now = Date.now();
+  clearExpiredBanks(now);
+  const filters = readFilters();
+  let active = 0;
+  let banksSet = 0;
+  let matches = 0;
+  let visibleCount = 0;
+  const matchingIds = new Set();
+  for (const view of timerViews) {
+    const { system, g, timer, bank, noteMarker } = view;
+    const visible = isInRegion(system);
+    g.classList.toggle("region-hidden", !visible);
+    // Expiration is processed globally above. Avoid touching hidden SVG
+    // labels every second when the JSON contains the whole universe.
+    if (!visible) continue;
+    const seconds = secondsLeft(view, now);
+    const bankValue = view.state.bank;
+    const timerText = seconds === null ? "" : formatTime(seconds);
+    const bankText = bankValue === null ? "" : bankValue + "M";
+    if (timer.textContent !== timerText) timer.textContent = timerText;
+    if (bank.textContent !== bankText) bank.textContent = bankText;
+    const bankY = seconds === null ? "46" : "62";
+    if (bank.getAttribute("y") !== bankY) bank.setAttribute("y", bankY);
+    bank.classList.toggle("zero", bankValue === 0);
+    g.classList.toggle("timer-red", seconds !== null && seconds < 360);
+    g.classList.toggle("timer-yellow", seconds !== null && seconds >= 360 && seconds < 900);
+    g.classList.toggle("timer-green", seconds !== null && seconds >= 900);
+    const hasNote = Boolean(view.state.note.trim());
+    noteMarker.classList.toggle("note-hidden", !hasNote);
+    const ariaLabel = "Edit " + system.name + (hasNote ? " (has note)" : "");
+    if (g.getAttribute("aria-label") !== ariaLabel) g.setAttribute("aria-label", ariaLabel);
+    const match = matchesFilter(view, seconds, filters);
+    g.classList.toggle("dim", !match);
+    visibleCount++;
+    if (match) { matches++; matchingIds.add(system.id); }
+    if (seconds !== null) active++;
+    if (bankValue !== null) banksSet++;
+  }
+  // Hide systems outside the selected region, including their links.
+  // Within the selected region, keep nonmatching nodes/links dimmed.
+  for (const { from, to, line } of edgeViews) {
+    const visible = isInRegion(byId.get(from)) && isInRegion(byId.get(to));
+    line.classList.toggle("region-hidden", !visible);
+    if (visible) line.classList.toggle("dim", !matchingIds.has(from) || !matchingIds.has(to));
+  }
+  document.getElementById("active-count").textContent = active;
+  document.getElementById("bank-count").textContent = banksSet;
+  const summary = document.getElementById("filter-summary");
+  const countText = `${matches} of ${visibleCount} matching` +
+    (state.offsetSeconds ? " · Offset +" + formatTime(state.offsetSeconds) : "");
+  if (summary.textContent !== countText) summary.textContent = countText;
+  if (selected) {
+    document.getElementById("editor-current").textContent = currentTimeLabel(selected, now);
+    // If a bank expires while editing an unrelated field, don't resurrect it
+    // when the dialog is saved. An intentionally edited bank is left alone.
+    if (!bankDirty) {
+      originalBankText = selected.state.bank === null ? "" : String(selected.state.bank);
+      editBank.value = originalBankText;
+    }
+  }
+}
+for (const field of filterFields) field.addEventListener("input", updateTimers);
+document.getElementById("clear-filters").addEventListener("click", () => {
+  for (const field of filterFields) field.value = "";
+  updateTimers();
+});
+
+// ─── SYSTEM EDITOR ─────────────────────────────────────────────────
+const editBank = document.getElementById("edit-bank");
+const editTimer = document.getElementById("edit-timer");
+const editNote = document.getElementById("edit-note");
+let originalBankText = "";
+let bankDirty = false;
+editBank.addEventListener("input", () => { bankDirty = true; });
+const clearTimer = document.getElementById("clear-timer");
+clearTimer.addEventListener("change", () => { editTimer.disabled = clearTimer.checked; });
+const editError = document.getElementById("edit-error");
+
+function openEditor(view) {
+  if (editor.open) return;
+  clearExpiredBanks();
+  selected = view;
+  document.getElementById("editor-title").textContent = view.system.name;
+  originalBankText = view.state.bank === null ? "" : String(view.state.bank);
+  bankDirty = false;
+  editBank.value = originalBankText;
+  editNote.value = view.state.note;
+  editTimer.value = "";
+  editTimer.disabled = false;
+  clearTimer.checked = false;
+  editError.hidden = true;
+  document.getElementById("editor-current").textContent = currentTimeLabel(view);
+  editor.showModal();
+}
+document.getElementById("cancel-edit").addEventListener("click", () => editor.close());
+editor.addEventListener("close", () => {
+  const previous = selected;
+  selected = null;
+  if (previous) previous.g.focus({ preventScroll: true });
+});
+document.getElementById("edit-form").addEventListener("submit", e => {
+  e.preventDefault();
+  if (!selected) return;
+  const bank = editBank.validity.badInput ? NaN : parseBank(editBank.value);
+  const seconds = clearTimer.checked ? null : parseDuration(editTimer.value);
+  if (Number.isNaN(bank) || Number.isNaN(seconds) || (seconds !== null && seconds > CYCLE_SECONDS)) {
+    editError.textContent = "Enter a bank from 0 to 9999 (or blank) and a duration between 00:00:00 and 02:45:00.";
+    editError.hidden = false;
+    return;
+  }
+  const now = Date.now();
+  const bankChanged = bankDirty || editBank.value !== originalBankText;
+  const timerChanged = clearTimer.checked || seconds !== null;
+  clearExpiredBanks(now);
+  if (bankChanged) selected.state.bank = bank;
+  // Timer-only and note-only edits do not change unrelated values.
+  if (clearTimer.checked) selected.state.timer = null;
+  else if (seconds !== null) selected.state.timer = {
+    durationSeconds: seconds, editedAt: now
+  };
+  selected.state.note = editNote.value;
+  if (bankChanged || timerChanged) scheduleBank(selected.state, now);
+  saveSystem(selected);
+  editor.close();
+  updateTimers();
+});
+updateTimers();
+setInterval(updateTimers, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) updateTimers(); });
+
+// ─── PORTABLE BROWSER STATE BACKUP ──────────────────────────────────
+// Export all known state, including systems outside the currently loaded
+// JSON/region selection. Timer edit times and bank deadlines are absolute
+// epoch milliseconds, so elapsed cycles and expiry survive migration.
+const backupScope = data.sample ? "demo" : "sde";
+const backupStatus = document.getElementById("backup-status");
+const exportButton = document.getElementById("export-state");
+const importButton = document.getElementById("import-state");
+const importFile = document.getElementById("import-state-file");
+function reportBackup(message, error = false) {
+  backupStatus.textContent = message;
+  backupStatus.classList.toggle("error", error);
+  backupStatus.hidden = false;
+}
+function makeBackup() {
+  clearExpiredBanks();
+  return {
+    format: "ess-timing-backup",
+    version: 1,
+    scope: backupScope,
+    exportedAt: new Date().toISOString(),
+    offsetSeconds: state.offsetSeconds,
+    systems: state.systems
+  };
+}
+function validateBackup(backup) {
+  const isObject = x => x !== null && typeof x === "object" && !Array.isArray(x);
+  const isTimestamp = x => Number.isSafeInteger(x) && x >= 0 && x <= 8640000000000000;
+  if (!isObject(backup) || backup.format !== "ess-timing-backup" || backup.version !== 1) {
+    throw new Error("Not a supported ESS Timing backup.");
+  }
+  if (backup.scope !== backupScope) throw new Error("This backup is for a different map (demo or SDE).");
+  if (!validDuration(backup.offsetSeconds) || backup.offsetSeconds >= CYCLE_SECONDS || !isObject(backup.systems)) {
+    throw new Error("Invalid backup settings.");
+  }
+  const clean = { offsetSeconds: backup.offsetSeconds, systems: Object.create(null) };
+  for (const [id, entry] of Object.entries(backup.systems)) {
+    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)) || !isObject(entry) ||
+        (entry.bank !== null && !validBank(entry.bank)) ||
+        typeof entry.note !== "string" ||
+        (entry.bankExpiresAt !== null && !isTimestamp(entry.bankExpiresAt))) {
+      throw new Error("Invalid saved state for system " + id + ".");
+    }
+    const timer = entry.timer;
+    if (timer !== null && (!isObject(timer) || !validDuration(timer.durationSeconds) || !isTimestamp(timer.editedAt))) {
+      throw new Error("Invalid timer for system " + id + ".");
+    }
+    if ((entry.bank === null || timer === null) && entry.bankExpiresAt !== null) {
+      throw new Error("Invalid bank deadline for system " + id + ".");
+    }
+    clean.systems[id] = {
+      bank: entry.bank,
+      bankExpiresAt: entry.bankExpiresAt,
+      note: entry.note,
+      timer: timer === null ? null : { durationSeconds: timer.durationSeconds, editedAt: timer.editedAt }
+    };
+  }
+  return clean;
+}
+function restoreBackup(restored) {
+  state.offsetSeconds = restored.offsetSeconds;
+  state.systems = restored.systems;
+  for (const view of timerViews) {
+    view.state = state.systems[String(view.system.id)] || emptySystemState();
+  }
+  const now = Date.now();
+  // Preserve absolute expiry times; only fill a missing deadline if necessary.
+  for (const entry of Object.values(state.systems)) {
+    if (entry.bank !== null && entry.timer !== null && entry.bankExpiresAt === null) scheduleBank(entry, now);
+  }
+  clearExpiredBanks(now);
+  offsetInput.value = formatTime(state.offsetSeconds);
+  offsetInput.setAttribute("aria-invalid", "false");
+  offsetError.hidden = true;
+  persistState();
+  updateTimers();
+}
+exportButton.addEventListener("click", () => {
+  try {
+    const backup = makeBackup();
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "ess-timing-" + backupScope + "-" + backup.exportedAt.replace(/[:.]/g, "-") + ".json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    reportBackup("Backup downloaded (" + Object.keys(backup.systems).length + " saved systems).");
+  } catch (error) {
+    reportBackup("Export failed: " + error.message, true);
+  }
+});
+importButton.addEventListener("click", () => importFile.click());
+importFile.addEventListener("change", async () => {
+  const file = importFile.files[0];
+  if (!file) return;
+  try {
+    const restored = validateBackup(JSON.parse(await file.text()));
+    const count = Object.keys(restored.systems).length;
+    if (!confirm("Restore " + count + " saved systems and the global offset? This replaces all currently saved ESS Timing data for this map.")) {
+      reportBackup("Import cancelled.");
+      return;
+    }
+    restoreBackup(restored);
+    reportBackup("Restored " + count + " saved systems. Timers use their original timestamps; expired banks were removed.");
+  } catch (error) {
+    reportBackup("Import failed: " + error.message, true);
+  } finally { importFile.value = ""; }
+});
+exportButton.disabled = false;
+importButton.disabled = false;
+
+// ─── CAMERA / PAN / ZOOM ────────────────────────────────────────────
+// Camera stores the world coordinate at the top-left of the viewport
+// and a scale in screen pixels per world unit. No graph-layout engine.
+let width = 1, height = 1;
+let fitScale = 1;
+const camera = { x: 0, y: 0, scale: 1 };
+let fitted = true;
+
+function renderCamera() {
+  svg.setAttribute("viewBox", [camera.x, camera.y, width / camera.scale, height / camera.scale].join(" "));
+  document.getElementById("zoom-label").textContent = Math.round(camera.scale / fitScale * 100) + "%";
+}
+
+function bounds() {
+  const visible = visibleSystems();
+  if (visible.length === 0) return { x: 0, y: 0, w: 200, h: 200 };
+  // Include space for text underneath each node as well as a margin.
+  const minX = Math.min(...visible.map(s => s.x)) - 65;
+  const maxX = Math.max(...visible.map(s => s.x)) + 65;
+  const minY = Math.min(...visible.map(s => s.y)) - 35;
+  const maxY = Math.max(...visible.map(s => s.y)) + 88;
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+function fitMap() {
+  const rect = svg.getBoundingClientRect();
+  width = Math.max(1, rect.width);
+  height = Math.max(1, rect.height);
+  const b = bounds();
+  fitScale = Math.min(Math.max(1, width - 90) / b.w, Math.max(1, height - 32) / b.h);
+  camera.scale = fitScale;
+  camera.x = b.x + b.w / 2 - width / (2 * camera.scale);
+  camera.y = b.y + b.h / 2 - height / (2 * camera.scale);
+  fitted = true;
+  renderCamera();
+}
+
+function zoomAt(factor, px = width / 2, py = height / 2) {
+  const oldScale = camera.scale;
+  const newScale = Math.max(fitScale * 0.25, Math.min(fitScale * 100, oldScale * factor));
+  camera.x += px / oldScale - px / newScale;
+  camera.y += py / oldScale - py / newScale;
+  camera.scale = newScale;
+  fitted = false;
+  renderCamera();
+}
+function pan(dx, dy) {
+  camera.x -= dx / camera.scale;
+  camera.y -= dy / camera.scale;
+  fitted = false;
+  renderCamera();
+}
+function point(e) {
+  const rect = svg.getBoundingClientRect();
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+
+svg.addEventListener("wheel", e => {
+  e.preventDefault();
+  const p = point(e);
+  const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1);
+  zoomAt(Math.exp(-Math.max(-1000, Math.min(1000, delta)) * 0.0015), p.x, p.y);
+}, { passive: false });
+
+// Pointer events cover mouse, touch and pen. Two touch points pinch
+// around their midpoint, with simultaneous movement acting as a pan.
+const pointers = new Map();
+let tapCandidate = null;
+svg.addEventListener("pointerdown", e => {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  const origin = point(e);
+  const node = e.target.closest?.("[data-system-id]");
+  if (pointers.size === 0) {
+    tapCandidate = { id: e.pointerId, origin, view: node ? viewsById.get(node.getAttribute("data-system-id")) : null };
+  } else tapCandidate = null; // A pinch is never a tap.
+  pointers.set(e.pointerId, origin);
+  svg.setPointerCapture(e.pointerId);
+  svg.classList.add("dragging");
+});
+svg.addEventListener("pointermove", e => {
+  if (!pointers.has(e.pointerId)) return;
+  const before = [...pointers.values()];
+  const next = point(e);
+  if (tapCandidate && Math.hypot(next.x - tapCandidate.origin.x, next.y - tapCandidate.origin.y) > 6) {
+    tapCandidate = null;
+  }
+  pointers.set(e.pointerId, next);
+  const after = [...pointers.values()];
+  if (after.length === 1) {
+    if (!tapCandidate) pan(after[0].x - before[0].x, after[0].y - before[0].y);
+  } else if (after.length === 2) {
+    const mid = a => ({ x: (a[0].x+a[1].x)/2, y: (a[0].y+a[1].y)/2 });
+    const dist = a => Math.hypot(a[0].x-a[1].x, a[0].y-a[1].y);
+    const p0 = mid(before), p1 = mid(after);
+    pan(p1.x-p0.x, p1.y-p0.y);
+    if (dist(before) > 0 && dist(after) > 0) zoomAt(dist(after)/dist(before), p1.x, p1.y);
+  }
+});
+function stopPointer(e) {
+  if (!pointers.has(e.pointerId)) return;
+  const candidate = tapCandidate;
+  const end = point(e);
+  const isTap = e.type === "pointerup" && candidate && candidate.id === e.pointerId &&
+    Math.hypot(end.x - candidate.origin.x, end.y - candidate.origin.y) <= 6;
+  tapCandidate = null;
+  pointers.delete(e.pointerId);
+  if (!pointers.size) svg.classList.remove("dragging");
+  if (isTap && candidate.view) openEditor(candidate.view);
+}
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  svg.addEventListener(type, stopPointer);
+}
+document.getElementById("zoom-in").addEventListener("click", () => zoomAt(1.25));
+document.getElementById("zoom-out").addEventListener("click", () => zoomAt(0.8));
+document.getElementById("fit").addEventListener("click", fitMap);
+
+svg.addEventListener("keydown", e => {
+  const actions = {
+    "+": () => zoomAt(1.25), "=": () => zoomAt(1.25), "-": () => zoomAt(0.8),
+    ArrowLeft: () => pan(50,0), ArrowRight: () => pan(-50,0),
+    ArrowUp: () => pan(0,50), ArrowDown: () => pan(0,-50), "0": fitMap
+  };
+  if (Object.hasOwn(actions, e.key)) { e.preventDefault(); actions[e.key](); }
+});
+
+function applyRegion() {
+  activeRegion = regionSelect.value;
+  const title = activeRegion === "all" ? "All regions" : regions.find(r => String(r.id) === activeRegion).name;
+  document.getElementById("data-status").textContent = title + (data.sample ? " · Demo map" : "");
+  updateTimers();
+  fitMap();
+}
+regionSelect.addEventListener("change", applyRegion);
+applyRegion();
+new ResizeObserver(() => {
+  if (fitted) { fitMap(); return; }
+  const rect = svg.getBoundingClientRect();
+  const centerX = camera.x + width / (2 * camera.scale);
+  const centerY = camera.y + height / (2 * camera.scale);
+  width = Math.max(1, rect.width);
+  height = Math.max(1, rect.height);
+  const b = bounds();
+  fitScale = Math.min(Math.max(1, width - 90) / b.w, Math.max(1, height - 32) / b.h);
+  camera.x = centerX - width / (2 * camera.scale);
+  camera.y = centerY - height / (2 * camera.scale);
+  renderCamera();
+}).observe(svg);
+document.getElementById("load-panel").hidden = true;
+}
+
+// Browsers generally block fetch() on file:// URLs. The manual picker
+// uses the File API and still works when the HTML is opened directly.
+function showLoadError(error) {
+  document.getElementById("load-title").textContent = "Map data not loaded";
+  document.getElementById("load-message").textContent =
+    location.protocol === "file:" ? "Choose your JSON file below, or launch a local HTTP server."
+      : "Could not read map-data.json: " + error.message;
+  document.getElementById("load-fallback").hidden = false;
+}
+document.getElementById("load-file").addEventListener("change", async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    initialize(validateData(JSON.parse(await file.text())));
+  } catch (error) {
+    showLoadError(error);
+    document.getElementById("load-message").textContent = "Invalid map data: " + error.message;
+  } finally { e.target.value = ""; }
+});
+async function loadMap() {
+  try {
+    const response = await fetch("./map-data.json", { cache: "no-store" });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    initialize(validateData(await response.json()));
+  } catch (error) { showLoadError(error); }
+}
+loadMap();
+</script>
+</body>
+</html>
