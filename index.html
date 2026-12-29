@@ -54,7 +54,13 @@
   .filter-pair input { width: 108px; }
   .bank-pair input { width: 84px; }
   #filter-name { width: 162px; }
-  .offset-form { display: flex; gap: 6px; align-items: flex-end; }
+  .offset-form { display: flex; gap: 6px; align-items: flex-end; flex-wrap: wrap; }
+  .offset-calculator { flex-basis: 100%; display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border: 1px solid #384b5b; border-radius: 6px; background: #101820; }
+  .offset-calculator[hidden] { display: none; }
+  .offset-calculator .field input { width: 125px; }
+  .offset-calculator .hint, #calculator-result { flex-basis: 100%; margin: 0; }
+  #calculator-result { color: #a4d5e0; font-size: 12px; }
+  #calculator-result.error { color: #f08181; }
   .backup-actions { display: flex; gap: 6px; align-items: flex-end; }
   #backup-status { flex-basis: 100%; margin: 0; color: #a4d5e0; font-size: 12px; }
   #backup-status.error { color: #f08181; }
@@ -176,12 +182,26 @@
       <input id="timer-offset" type="text" value="00:00:00" placeholder="HH:MM:SS" autocomplete="off">
     </div>
     <button class="button" type="submit">Apply</button>
+    <button id="calculator-toggle" class="button" type="button" aria-expanded="false" aria-controls="offset-calculator">Calculator</button>
   </form>
   <div class="backup-actions" aria-label="Browser state backup">
     <button id="export-state" class="button" type="button" title="Download bank, timer and note backup" disabled>Export</button>
     <button id="import-state" class="button" type="button" title="Restore a saved backup" disabled>Import</button>
     <input id="import-state-file" type="file" accept=".json,application/json" hidden>
   </div>
+  <form id="offset-calculator" class="offset-calculator" hidden>
+    <p class="hint">Use the predicted and observed countdowns for the same system, at the same moment. Applied offset: <strong id="calculator-applied-offset">00:00:00</strong>.</p>
+    <div class="field">
+      <label for="predicted-time">Predicted time remaining</label>
+      <input id="predicted-time" type="text" placeholder="HH:MM:SS" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="observed-time">Observed time remaining</label>
+      <input id="observed-time" type="text" placeholder="HH:MM:SS" autocomplete="off">
+    </div>
+    <button class="button" type="submit">Calculate</button>
+    <p id="calculator-result" role="status" hidden></p>
+  </form>
   <p id="filter-error" hidden></p>
   <p id="offset-error" role="alert" hidden></p>
   <p id="backup-status" role="status" hidden></p>
@@ -227,9 +247,9 @@
       <p class="hint">Leave blank to remove the bank. 0 is a valid bank value.</p>
     </div>
     <div class="field">
-      <label for="edit-timer">New timer (before offset)</label>
+      <label for="edit-timer">New timer (observed in EVE)</label>
       <input id="edit-timer" type="text" autocomplete="off" placeholder="HH:MM:SS">
-      <p class="hint">Current: <strong id="editor-current"></strong>. Leave blank to keep the timer unchanged. Enter HH:MM:SS or whole seconds. Repeats every 2h 45m.</p>
+      <p class="hint">Current: <strong id="editor-current"></strong>. Enter the exact in-game countdown; the applied offset is accounted for when saving. Leave blank to keep the timer unchanged.</p>
       <label class="checkbox-row"><input id="clear-timer" type="checkbox"> Remove timer</label>
     </div>
     <div class="field">
@@ -332,7 +352,7 @@ function readState() {
         note: typeof entry.note === "string" ? entry.note : "",
         timer: timer && validDuration(timer.durationSeconds) &&
           Number.isSafeInteger(timer.editedAt) && timer.editedAt >= 0
-          ? { durationSeconds: timer.durationSeconds, editedAt: timer.editedAt } : null
+          ? copyTimer(timer) : null
       };
     }
   } catch (error) {
@@ -359,22 +379,45 @@ function saveSystem(view) {
 
 // Keep the display in the range [0, CYCLE_SECONDS]. A positive exact
 // multiple represents a full cycle rather than an unset timer.
+function moduloCycle(seconds) {
+  return ((seconds % CYCLE_SECONDS) + CYCLE_SECONDS) % CYCLE_SECONDS;
+}
 function wrapDuration(seconds) {
-  return seconds === 0 ? 0 : (seconds % CYCLE_SECONDS || CYCLE_SECONDS);
+  return seconds === 0 ? 0 : (moduloCycle(seconds) || CYCLE_SECONDS);
+}
+function copyTimer(timer) {
+  const clean = { durationSeconds: timer.durationSeconds, editedAt: timer.editedAt };
+  if (timer.zeroAtEdit === true) clean.zeroAtEdit = true;
+  return clean;
+}
+// Store the offset-free phase, not the observed countdown. This makes
+// every timer respond equally to subsequent manual global adjustments.
+function timerFromObservation(observed, offset, editedAt) {
+  const phase = moduloCycle(observed - offset);
+  const durationSeconds = phase === 0 && observed === CYCLE_SECONDS ? CYCLE_SECONDS : phase;
+  const timer = { durationSeconds, editedAt };
+  // Zero and a full cycle have the same phase. Preserve an explicitly
+  // observed zero at the edit instant, even with a nonzero offset.
+  if (observed === 0) timer.zeroAtEdit = true;
+  return timer;
+}
+function initialRemaining(timer, offset) {
+  const duration = wrapDuration(timer.durationSeconds + offset);
+  return duration === CYCLE_SECONDS && timer.zeroAtEdit === true ? 0 : duration;
 }
 function firstDeadline(timer, offset = 0) {
-  return timer.editedAt + wrapDuration(timer.durationSeconds + offset) * 1000;
+  return timer.editedAt + initialRemaining(timer, offset) * 1000;
 }
 function remainingSeconds(timer, offset = 0, now = Date.now()) {
   if (timer === null) return null;
   const elapsed = Math.max(0, Math.floor((now - timer.editedAt) / 1000));
-  const deadlineSeconds = wrapDuration(timer.durationSeconds + offset);
+  const deadlineSeconds = initialRemaining(timer, offset);
   const afterFirstDeadline = elapsed - deadlineSeconds;
   if (afterFirstDeadline <= 0) return -afterFirstDeadline || 0;
   const phase = afterFirstDeadline % CYCLE_SECONDS;
   return phase === 0 ? 0 : CYCLE_SECONDS - phase;
 }
-function baseSecondsLeft(timer, now = Date.now()) { return remainingSeconds(timer, 0, now); }
+
 
 // The bank expires at the next zero crossing of the displayed (offset-
 // adjusted) timer. Store that absolute deadline so it is cleared even if
@@ -531,14 +574,78 @@ function secondsLeft(view, now = Date.now()) {
   return remainingSeconds(view.state.timer, state.offsetSeconds, now);
 }
 function currentTimeLabel(view, now = Date.now()) {
-  const base = baseSecondsLeft(view.state.timer, now);
-  if (base === null) return "Not set";
-  return formatTime(base) + (state.offsetSeconds ? " (displayed: " + formatTime(secondsLeft(view, now)) + ")" : "");
+  const displayed = secondsLeft(view, now);
+  return displayed === null ? "Not set" : formatTime(displayed);
 }
 
 const offsetInput = document.getElementById("timer-offset");
 const offsetError = document.getElementById("offset-error");
-offsetInput.value = formatTime(state.offsetSeconds);
+const calculator = document.getElementById("offset-calculator");
+const calculatorToggle = document.getElementById("calculator-toggle");
+const predictedInput = document.getElementById("predicted-time");
+const observedInput = document.getElementById("observed-time");
+const calculatorResult = document.getElementById("calculator-result");
+const calculatorAppliedOffset = document.getElementById("calculator-applied-offset");
+let calculatedDraft = null;
+function resetCalculatorResult() {
+  calculatorResult.hidden = true;
+  calculatorResult.classList.toggle("error", false);
+  predictedInput.setAttribute("aria-invalid", "false");
+  observedInput.setAttribute("aria-invalid", "false");
+}
+function syncAppliedOffset() {
+  calculatedDraft = null;
+  offsetInput.value = formatTime(state.offsetSeconds);
+  calculatorAppliedOffset.textContent = formatTime(state.offsetSeconds);
+  resetCalculatorResult();
+}
+syncAppliedOffset();
+calculatorToggle.addEventListener("click", () => {
+  calculator.hidden = !calculator.hidden;
+  calculatorToggle.setAttribute("aria-expanded", String(!calculator.hidden));
+  if (!calculator.hidden) predictedInput.focus();
+});
+function proposedOffset(currentOffset, predicted, observed) {
+  // The prediction already includes the current applied offset.
+  return moduloCycle(currentOffset + observed - predicted);
+}
+calculator.addEventListener("submit", e => {
+  e.preventDefault();
+  const predicted = parseDuration(predictedInput.value);
+  const observed = parseDuration(observedInput.value);
+  const validReading = value => value !== null && validDuration(value) && value <= CYCLE_SECONDS;
+  const validPredicted = validReading(predicted);
+  const validObserved = validReading(observed);
+  predictedInput.setAttribute("aria-invalid", String(!validPredicted));
+  observedInput.setAttribute("aria-invalid", String(!validObserved));
+  calculatorResult.hidden = false;
+  calculatorResult.classList.toggle("error", !(validPredicted && validObserved));
+  if (!validPredicted || !validObserved) {
+    calculatorResult.textContent = "Enter both countdowns between 00:00:00 and 02:45:00.";
+    return;
+  }
+  const proposed = proposedOffset(state.offsetSeconds, predicted, observed);
+  // Only populate the draft input. The global offset, timer records, and
+  // bank deadlines are not changed unless the user separately clicks Apply.
+  calculatedDraft = formatTime(proposed);
+  offsetInput.value = calculatedDraft;
+  offsetInput.setAttribute("aria-invalid", "false");
+  offsetError.hidden = true;
+  calculatorResult.textContent = "Proposed offset: " + formatTime(proposed) + ". Click Apply to use it.";
+});
+for (const field of [predictedInput, observedInput]) field.addEventListener("input", () => {
+  // Avoid accidentally applying an obsolete calculated proposal after a
+  // reading changes. A manually typed draft is never discarded.
+  if (calculatedDraft !== null && offsetInput.value === calculatedDraft) {
+    offsetInput.value = formatTime(state.offsetSeconds);
+  }
+  calculatedDraft = null;
+  resetCalculatorResult();
+});
+offsetInput.addEventListener("input", () => {
+  calculatedDraft = null;
+  resetCalculatorResult();
+});
 document.getElementById("offset-form").addEventListener("submit", e => {
   e.preventDefault();
   const amount = parseDuration(offsetInput.value);
@@ -557,7 +664,7 @@ document.getElementById("offset-form").addEventListener("submit", e => {
     // retroactively clear a bank merely because the offset was edited.
     for (const entry of Object.values(state.systems)) scheduleBank(entry, now);
   }
-  offsetInput.value = formatTime(state.offsetSeconds);
+  syncAppliedOffset();
   offsetInput.setAttribute("aria-invalid", "false");
   offsetError.hidden = true;
   persistState();
@@ -684,9 +791,7 @@ document.getElementById("edit-form").addEventListener("submit", e => {
   if (bankChanged) selected.state.bank = bank;
   // Timer-only and note-only edits do not change unrelated values.
   if (clearTimer.checked) selected.state.timer = null;
-  else if (seconds !== null) selected.state.timer = {
-    durationSeconds: seconds, editedAt: now
-  };
+  else if (seconds !== null) selected.state.timer = timerFromObservation(seconds, state.offsetSeconds, now);
   selected.state.note = editNote.value;
   if (bankChanged || timerChanged) scheduleBank(selected.state, now);
   saveSystem(selected);
@@ -741,7 +846,8 @@ function validateBackup(backup) {
       throw new Error("Invalid saved state for system " + id + ".");
     }
     const timer = entry.timer;
-    if (timer !== null && (!isObject(timer) || !validDuration(timer.durationSeconds) || !isTimestamp(timer.editedAt))) {
+    if (timer !== null && (!isObject(timer) || !validDuration(timer.durationSeconds) || !isTimestamp(timer.editedAt) ||
+        (timer.zeroAtEdit !== undefined && typeof timer.zeroAtEdit !== "boolean"))) {
       throw new Error("Invalid timer for system " + id + ".");
     }
     if ((entry.bank === null || timer === null) && entry.bankExpiresAt !== null) {
@@ -751,7 +857,7 @@ function validateBackup(backup) {
       bank: entry.bank,
       bankExpiresAt: entry.bankExpiresAt,
       note: entry.note,
-      timer: timer === null ? null : { durationSeconds: timer.durationSeconds, editedAt: timer.editedAt }
+      timer: timer === null ? null : copyTimer(timer)
     };
   }
   return clean;
@@ -768,7 +874,7 @@ function restoreBackup(restored) {
     if (entry.bank !== null && entry.timer !== null && entry.bankExpiresAt === null) scheduleBank(entry, now);
   }
   clearExpiredBanks(now);
-  offsetInput.value = formatTime(state.offsetSeconds);
+  syncAppliedOffset();
   offsetInput.setAttribute("aria-invalid", "false");
   offsetError.hidden = true;
   persistState();
